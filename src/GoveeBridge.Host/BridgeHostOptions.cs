@@ -1,3 +1,5 @@
+using Microsoft.VisualBasic;
+
 namespace GoveeBridge.Host;
 
 /// <summary>Default Host scheduling and remote-observation policies.</summary>
@@ -23,7 +25,17 @@ public static class BridgeHostDefaults
 /// <summary>Application-level bounds for Host options, not device capability limits.</summary>
 public static class BridgeHostConstraints
 {
-   public const int MinimumFramePumpIntervalMs = 20;
+   /// <summary>
+   /// This is the lower configuration bound for how frequently BridgeWorker 
+   /// wakes up and calls PumpFrameAsync().
+   /// A pump iteration does not necessarily transmit anything.It can
+   /// determine that the frame hasn't changed, that insufficient time has
+   /// elapsed since the last transmission, or that the lamp isn't currently 
+   /// streaming.
+   /// A faster pump primarily improves responsiveness and scheduling 
+   /// granularity.
+   /// </summary>
+   public const int MinimumFramePumpIntervalMs = 5;
    public const int MaximumFramePumpIntervalMs = 1000;
    public const int MinimumFrameStaleAfterMs = 500;
    public const int MaximumFrameStaleAfterMs = 60000;
@@ -35,7 +47,15 @@ public static class BridgeHostConstraints
    public const int MaximumColorMismatchGraceMs = 30000;
    public const int MinimumColorMismatchRequiredPolls = 2;
    public const int MaximumColorMismatchRequiredPolls = 10;
-   public const int MinimumRealtimeFrameIntervalMs = 50;
+   /// <summary>
+   /// This is the lower configuration bound for the minimum elapsed time 
+   /// between outgoing realtime frame transmissions.
+   /// It's effectively a per-lamp transmission rate limiter.
+   /// Even if PowerShell submits 1,000 frames per second, the Host will 
+   /// transmit at most 100 FPS with a 10 ms minimum interval.The mailbox
+   /// prevents obsolete frames from accumulating.
+   /// </summary>
+   public const int MinimumRealtimeFrameIntervalMs = 8;
    public const int MaximumRealtimeFrameIntervalMs = 5000;
    public const int MinimumRealtimeKeepaliveMs = 250;
    public const int MaximumRealtimeKeepaliveMs = 30000;

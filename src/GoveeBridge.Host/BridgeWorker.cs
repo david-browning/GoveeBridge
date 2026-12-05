@@ -19,24 +19,10 @@ namespace GoveeBridge.Host;
 public sealed class BridgeWorker : BackgroundService
 {
    /// <summary>
-   /// Host input settings and maximum incoming frame width.
+   /// True if the runtime has successfully initialized and ready to listen for 
+   /// requests.
    /// </summary>
-   private readonly BridgeSettings _settings;
-
-   /// <summary>
-   /// Scheduling and monitoring cadence.
-   /// </summary>
-   private readonly BridgeHostOptions _options;
-
-   /// <summary>
-   /// Independent lamp sessions and their control policies.
-   /// </summary>
-   private readonly BridgeRuntime _runtime;
-
-   /// <summary>
-   /// Logs IPC transport faults without attributing them to device state.
-   /// </summary>
-   private readonly ILogger<BridgeWorker> _log;
+   public bool IsReady => _ready.Task.IsCompletedSuccessfully;
 
    /// <summary>
    /// Creates the one loopback IPC worker shared by all configured lamps.
@@ -53,107 +39,130 @@ public sealed class BridgeWorker : BackgroundService
       _log = log;
    }
 
+   public Task WaitForReadyAsync(CancellationToken ct = default) =>
+      _ready.Task.WaitAsync(ct);
+
    /// <summary>
    /// Runs the fast UDP receive loop and its independent pump, monitor, and
    /// bounded management consumer until shutdown is requested.
    /// </summary>
    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
    {
-      // This is local IPC, not the physical Govee LAN socket or its reply port.
-      using UdpClient udp = new(new IPEndPoint(IPAddress.Loopback, _settings.FrameListenPort));
-
-      // On Windows, ICMP Port Unreachable in response to a late UDP reply can
-      // surface as SocketError.ConnectionReset on the next ReceiveAsync.
-      // A client that times out must not kill this long-lived IPC listener.
-      if (OperatingSystem.IsWindows())
-      {
-         // Windows SDK MSWSock.h: SIO_UDP_CONNRESET = _WSAIOW(IOC_VENDOR, 12).
-         // https://learn.microsoft.com/en-us/windows/win32/winsock/winsock-ioctls
-         const int SIO_UDP_CONNRESET = unchecked((int)0x9800000C);
-         udp.Client.IOControl(SIO_UDP_CONNRESET, new byte[sizeof(int)], null);
-      }
-
-      // If ExecuteAsync exits unexpectedly, stop all sibling tasks as well.
-      using var workerLifetime =
-         CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-      var ct = workerLifetime.Token;
-
-      // The channel contains management datagrams only. RGB frames go directly
-      // to Runtime's latest-frame-wins mailbox and never back up this queue.
-      var commands = Channel.CreateBounded<UdpReceiveResult>(
-         new BoundedChannelOptions(BridgeHostDefaults.CommandQueueCapacity)
-         {
-            SingleReader = true,
-            SingleWriter = true,
-            // TryWrite rejects when full; it does not wait for capacity.
-            FullMode = BoundedChannelFullMode.Wait
-         });
-
-      _log.LogInformation("Loopback UDP IPC listening at 127.0.0.1:{Port}; local clients are not authenticated",
-         _settings.FrameListenPort);
-
-      Task monitor = MonitorLampAsync(ct);
-      Task pump = PumpFramesAsync(ct);
-      Task commandProcessor = ProcessCommandsAsync(udp, commands.Reader, ct);
-
       try
       {
-         // Keep this path short. It never waits for the physical lamp.
-         while (!ct.IsCancellationRequested)
+         // This is local IPC, not the physical Govee LAN socket or its reply port.
+         using UdpClient udp = new(new IPEndPoint(IPAddress.Loopback, _settings.FrameListenPort));
+
+         // On Windows, ICMP Port Unreachable in response to a late UDP reply can
+         // surface as SocketError.ConnectionReset on the next ReceiveAsync.
+         // A client that times out must not kill this long-lived IPC listener.
+         if (OperatingSystem.IsWindows())
          {
-            UdpReceiveResult packet = await udp.ReceiveAsync(ct);
-            if (!IPAddress.IsLoopback(packet.RemoteEndPoint.Address))
-            {
-               continue;
-            }
-
-            if (packet.Buffer.Length > BridgeHostDefaults.MaximumIpcDatagramBytes)
-            {
-               _log.LogWarning("Rejected oversized local IPC datagram ({Size} bytes)",
-                  packet.Buffer.Length);
-               continue;
-            }
-
-            if (GoveeHelpers.TryParseFrame(
-               packet.Buffer, _settings.LogicalLedCount,
-               out RgbFrame? frame, out string? frameLampId))
-            {
-               // Valid frames always have an explicit lamp ID. Unknown IDs are
-               // dropped rather than accidentally broadcasting to every lamp.
-               _runtime.ReceiveFrame(frame!, frameLampId);
-               continue;
-            }
-
-            // Every non-frame packet goes to the management consumer, including
-            // malformed input, which receives an error rather than being ignored.
-            if (!commands.Writer.TryWrite(packet))
-            {
-               await SendReplyAsync(udp, packet.RemoteEndPoint,
-                  new BridgeIpcErrorResponse("Command queue full"), ct);
-            }
+            // Windows SDK MSWSock.h: SIO_UDP_CONNRESET = _WSAIOW(IOC_VENDOR, 12).
+            // https://learn.microsoft.com/en-us/windows/win32/winsock/winsock-ioctls
+            const int SIO_UDP_CONNRESET = unchecked((int)0x9800000C);
+            udp.Client.IOControl(SIO_UDP_CONNRESET, new byte[sizeof(int)], null);
          }
-      }
-      catch (OperationCanceledException) when (ct.IsCancellationRequested)
-      {
-         // Normal Host shutdown.
-      }
-      finally
-      {
-         workerLifetime.Cancel();
-         commands.Writer.TryComplete();
+
+         // If ExecuteAsync exits unexpectedly, stop all sibling tasks as well.
+         using var workerLifetime =
+            CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+         var ct = workerLifetime.Token;
+
+         // The channel contains management datagrams only. RGB frames go directly
+         // to Runtime's latest-frame-wins mailbox and never back up this queue.
+         var commands = Channel.CreateBounded<UdpReceiveResult>(
+            new BoundedChannelOptions(BridgeHostDefaults.CommandQueueCapacity)
+            {
+               SingleReader = true,
+               SingleWriter = true,
+               // TryWrite rejects when full; it does not wait for capacity.
+               FullMode = BoundedChannelFullMode.Wait
+            });
+
+         _log.LogInformation("Loopback UDP IPC listening at 127.0.0.1:{Port}; local clients are not authenticated",
+            _settings.FrameListenPort);
+
+         Task monitor = MonitorLampAsync(ct);
+         Task pump = PumpFramesAsync(ct);
+         Task commandProcessor = ProcessCommandsAsync(udp, commands.Reader, ct);
+
          try
          {
-            await Task.WhenAll(monitor, pump, commandProcessor);
+            // Signal that initialization is complete and IPC is ready.
+            ct.ThrowIfCancellationRequested();
+            _ready.SetResult();
+
+            // Keep this path short. It never waits for the physical lamp.
+            while (!ct.IsCancellationRequested)
+            {
+               UdpReceiveResult packet = await udp.ReceiveAsync(ct);
+               if (!IPAddress.IsLoopback(packet.RemoteEndPoint.Address))
+               {
+                  continue;
+               }
+
+               if (packet.Buffer.Length > BridgeHostDefaults.MaximumIpcDatagramBytes)
+               {
+                  _log.LogWarning("Rejected oversized local IPC datagram ({Size} bytes)",
+                     packet.Buffer.Length);
+                  continue;
+               }
+
+               if (GoveeHelpers.TryParseFrame(
+                  packet.Buffer, _settings.LogicalLedCount,
+                  out RgbFrame? frame, out string? frameLampId))
+               {
+                  // Valid frames always have an explicit lamp ID. Unknown IDs are
+                  // dropped rather than accidentally broadcasting to every lamp.
+                  _runtime.ReceiveFrame(frame!, frameLampId);
+                  continue;
+               }
+
+               // Every non-frame packet goes to the management consumer, including
+               // malformed input, which receives an error rather than being ignored.
+               if (!commands.Writer.TryWrite(packet))
+               {
+                  await SendReplyAsync(udp, packet.RemoteEndPoint,
+                     new BridgeIpcErrorResponse("Command queue full"), ct);
+               }
+            }
          }
          catch (OperationCanceledException) when (ct.IsCancellationRequested)
          {
             // Normal Host shutdown.
+            _ready.TrySetCanceled(ct);
          }
          finally
          {
-            // Stop frame output and perform a bounded best-effort disarm.
-            await _runtime.ShutdownAsync();
+            workerLifetime.Cancel();
+            commands.Writer.TryComplete();
+            try
+            {
+               await Task.WhenAll(monitor, pump, commandProcessor);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+               // Normal Host shutdown.
+            }
+            finally
+            {
+               // Stop frame output and perform a bounded best-effort disarm.
+               await _runtime.ShutdownAsync();
+            }
          }
+      }
+      catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+      {
+         // Host shutdown before initialization completed.
+         _ready.TrySetCanceled(stoppingToken);
+      }
+      catch (Exception ex)
+      {
+         // Propagate initialization failures to callers waiting for readiness
+         // while preserving normal exception propagation to the Host.
+         _ready.TrySetException(ex);
+         throw;
       }
    }
 
@@ -289,4 +298,27 @@ public sealed class BridgeWorker : BackgroundService
          }
       }
    }
+
+   private readonly TaskCompletionSource _ready = 
+      new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+   /// <summary>
+   /// Host input settings and maximum incoming frame width.
+   /// </summary>
+   private readonly BridgeSettings _settings;
+
+   /// <summary>
+   /// Scheduling and monitoring cadence.
+   /// </summary>
+   private readonly BridgeHostOptions _options;
+
+   /// <summary>
+   /// Independent lamp sessions and their control policies.
+   /// </summary>
+   private readonly BridgeRuntime _runtime;
+
+   /// <summary>
+   /// Logs IPC transport faults without attributing them to device state.
+   /// </summary>
+   private readonly ILogger<BridgeWorker> _log;
 }
