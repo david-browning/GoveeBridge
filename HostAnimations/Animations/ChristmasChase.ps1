@@ -12,7 +12,7 @@ param(
     [ValidateRange(1024, 65535)][int]$Port = 41005,
     [ValidateRange(1, 255)][int]$SegmentCount = 64,
     [ValidateRange(1, 3600)][int]$DurationSeconds = 45,
-    [ValidateRange(10, 1000)][int]$FrameRefreshMs = 100,
+    [ValidateRange(8, 1000)][int]$FrameRefreshMs = 50,
     [switch]$Preview
 )
 

@@ -18,7 +18,7 @@ param(
     [ValidateRange(1, 255)][int]$SegmentCount = 64,
     [ValidateRange(1, 3600)][int]$AnimationSeconds = 45,
     [ValidateNotNullOrEmpty()][string[]]$Animations = @('ChristmasChase'),
-    [ValidateRange(5, 1000)][int]$FrameRefreshMs = 20,
+    [ValidateRange(8, 1000)][int]$FrameRefreshMs = 50,
     [ValidateRange(1, 100)][int]$Brightness,
     [hashtable]$AnimationParameters = @{},
     [string]$ModulePath,

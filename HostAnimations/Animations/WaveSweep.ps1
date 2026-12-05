@@ -32,7 +32,7 @@ param(
     [ValidateRange(1024, 65535)][int]$Port = 41005,
     [ValidateRange(1, 255)][int]$SegmentCount = 64,
     [ValidateRange(1, 3600)][int]$DurationSeconds = 45,
-    [ValidateRange(1, 1000)][int]$FrameRefreshMs = 5,
+    [ValidateRange(8, 1000)][int]$FrameRefreshMs = 8,
     [switch]$Preview,
     [ValidateRange(1, 64)][int]$BandCount = 4,
     [ValidateNotNullOrEmpty()][ValidateCount(1, 16)][ValidateRange(0.01, 100.0)][double[]]$FrequenciesHz = @(0.5, 1.0, 2.0, 4.0, 8.0),
