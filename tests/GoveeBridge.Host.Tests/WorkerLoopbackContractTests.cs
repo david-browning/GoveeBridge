@@ -50,6 +50,9 @@ public sealed class WorkerLoopbackContractTests
       await worker.StartAsync(CancellationToken.None);
       try
       {
+         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+         await worker.WaitForReadyAsync(timeout.Token);
+
          using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
          using (var bad = await Exchange(udp, port,
             """{"type":"command","action":"status"}"""))
@@ -80,6 +83,9 @@ public sealed class WorkerLoopbackContractTests
       await worker.StartAsync(CancellationToken.None);
       try
       {
+         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+         await worker.WaitForReadyAsync(timeout.Token);
+
          using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
          using (var broken = await Exchange(udp, port, "{bad-json"))
          {
@@ -108,6 +114,9 @@ public sealed class WorkerLoopbackContractTests
       await worker.StartAsync(CancellationToken.None);
       try
       {
+         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+         await worker.WaitForReadyAsync(timeout.Token);
+
          using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
          using (var resume = await Exchange(udp, port, Json(BridgeIpcRequests.Resume("desk"))))
             Assert.AreEqual("Pc", resume.RootElement.GetProperty("mode").GetString());
@@ -136,6 +145,9 @@ public sealed class WorkerLoopbackContractTests
       await worker.StartAsync(CancellationToken.None);
       try
       {
+         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+         await worker.WaitForReadyAsync(timeout.Token);
+
          using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
          using (var resume = await Exchange(udp, port, Json(BridgeIpcRequests.Resume("floor"))))
             Assert.AreEqual("Pc", resume.RootElement.GetProperty("mode").GetString());
